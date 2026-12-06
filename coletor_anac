@@ -24,7 +24,7 @@ def number(value):
         return None
     result = float(text)
     if result < 0 or result != int(result):
-        raise ValueError('ANAC: contagem inválida')
+        raise ValueError('ANAC: contagem invÃ¡lida')
     return int(result)
 
 
@@ -55,7 +55,7 @@ def aggregate(content, year):
             continue
         month = int(r['MES'])
         if not 1 <= month <= 12:
-            raise ValueError('ANAC: mês inválido')
+            raise ValueError('ANAC: mÃªs invÃ¡lido')
         paid, free, flights = (number(r[n]) for n in ['PASSAGEIROS PAGOS','PASSAGEIROS GRATIS','DECOLAGENS'])
         for direction, airport in [('chegada',r['AEROPORTO DE DESTINO (SIGLA)'])] * dest_es + [('saida',r['AEROPORTO DE ORIGEM (SIGLA)'])] * origin_es:
             counterpart = r['AEROPORTO DE ORIGEM (SIGLA)'] if direction == 'chegada' else r['AEROPORTO DE DESTINO (SIGLA)']
@@ -87,14 +87,14 @@ if __name__ == '__main__':
     parser.add_argument('--saida',default='dados/anac_es_tabular.json')
     args=parser.parse_args()
     if not 2000 <= args.inicio <= args.fim <= datetime.now().year:
-        parser.error('Intervalo de anos inválido')
+        parser.error('Intervalo de anos invÃ¡lido')
     path=Path(args.saida)
     previous=json.loads(path.read_text()) if path.exists() else []
     rows=[r for r in previous if not args.inicio <= r['ano'] <= args.fim]
     for year in range(args.inicio,args.fim+1):
         collected=collect(year)
         rows.extend(collected)
-        print(f'ANAC {year}: {len(collected)} linhas; dados até mês {max(r["mes"] for r in collected)}')
+        print(f'ANAC {year}: {len(collected)} linhas; dados atÃ© mÃªs {max(r["mes"] for r in collected)}')
     rows.sort(key=lambda r:(r['periodo'],r['fluxo'],r['aeroporto_es'],r['aeroporto_conexao'],r['natureza']))
     path.parent.mkdir(parents=True,exist_ok=True)
     # All years must succeed: replace atomically, never publish a partial failed collection.
