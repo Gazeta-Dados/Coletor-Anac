@@ -1,0 +1,101 @@
+"""ANAC official annual files with monthly flight-stage data; no credentials required.
+Run: python scripts/anac/coletor_anac.py --inicio 2019 --fim 2026
+"""
+import argparse
+import csv
+import io
+import json
+import unicodedata
+from pathlib import Path
+from urllib.request import Request, urlopen
+from datetime import datetime
+
+URL = 'https://www.gov.br/anac/pt-br/assuntos/dados-e-estatisticas/dados-estatisticos/arquivos/base-de-dados-divididas-por-ano/resumo_anual_{year}.csv/@@download/file'
+
+
+def key(text):
+    text = unicodedata.normalize('NFKD', text).encode('ascii', 'ignore').decode()
+    return ' '.join(text.upper().replace('_', ' ').split())
+
+
+def number(value):
+    text = str(value or '').strip().replace('.', '').replace(',', '.')
+    if not text:
+        return None
+    result = float(text)
+    if result < 0 or result != int(result):
+        raise ValueError('ANAC: contagem inválida')
+    return int(result)
+
+
+def aggregate(content, year):
+    try:
+        text = content.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        text = content.decode('cp1252')
+    lines = text.splitlines()
+    if lines and lines[0].startswith('Atualizado em:'):
+        lines = lines[1:]
+    reader = csv.DictReader(lines, delimiter=';')
+    required = ['ANO','MES','AEROPORTO DE ORIGEM (SIGLA)','AEROPORTO DE ORIGEM (UF)',
+                'AEROPORTO DE DESTINO (SIGLA)','AEROPORTO DE DESTINO (UF)',
+                'GRUPO DE VOO','PASSAGEIROS PAGOS','PASSAGEIROS GRATIS','DECOLAGENS']
+    names = {key(n): n for n in (reader.fieldnames or [])}
+    if any(n not in names for n in required):
+        raise ValueError('ANAC: colunas oficiais ausentes')
+    out = {}
+    for raw in reader:
+        r = {key(k): v for k,v in raw.items() if k}
+        if int(r['ANO']) != year:
+            raise ValueError('ANAC: ano inesperado')
+        if key(r['GRUPO DE VOO']) not in {'REGULAR', 'NAO REGULAR'}:
+            continue
+        origin_es, dest_es = r['AEROPORTO DE ORIGEM (UF)'] == 'ES', r['AEROPORTO DE DESTINO (UF)'] == 'ES'
+        if not origin_es and not dest_es:
+            continue
+        month = int(r['MES'])
+        if not 1 <= month <= 12:
+            raise ValueError('ANAC: mês inválido')
+        paid, free, flights = (number(r[n]) for n in ['PASSAGEIROS PAGOS','PASSAGEIROS GRATIS','DECOLAGENS'])
+        for direction, airport in [('chegada',r['AEROPORTO DE DESTINO (SIGLA)'])] * dest_es + [('saida',r['AEROPORTO DE ORIGEM (SIGLA)'])] * origin_es:
+            counterpart = r['AEROPORTO DE ORIGEM (SIGLA)'] if direction == 'chegada' else r['AEROPORTO DE DESTINO (SIGLA)']
+            name = r.get('AEROPORTO DE ORIGEM (NOME)' if direction == 'chegada' else 'AEROPORTO DE DESTINO (NOME)', counterpart)
+            nature = r.get('NATUREZA','')
+            k = (month,direction,airport,counterpart,nature)
+            row = out.setdefault(k, dict(ano=year,mes=month,periodo=f'{year}{month:02}',fluxo=direction,
+                aeroporto_es=airport,aeroporto_conexao=counterpart,conexao=name,natureza=nature,
+                passageiros_pagos=0,passageiros_gratis=0,voos=0))
+            for field, value in [('passageiros_pagos',paid),('passageiros_gratis',free),('voos',flights)]:
+                row[field] = row[field] + value if row[field] is not None and value is not None else None
+    if not out:
+        raise ValueError('ANAC: arquivo sem movimentos do ES')
+    return [out[k] for k in sorted(out)]
+
+
+def collect(year):
+    with urlopen(Request(URL.format(year=year),headers={'User-Agent':'DataDash Anuario/1.0'}),timeout=120) as response:
+        content = response.read(30 * 1024 * 1024 + 1)
+    if len(content) > 30 * 1024 * 1024:
+        raise ValueError('ANAC: arquivo anual excede 30 MB')
+    return aggregate(content,year)
+
+
+if __name__ == '__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--inicio',type=int,default=2019)
+    parser.add_argument('--fim',type=int,default=datetime.now().year)
+    parser.add_argument('--saida',default='dados/anac_es_tabular.json')
+    args=parser.parse_args()
+    if not 2000 <= args.inicio <= args.fim <= datetime.now().year:
+        parser.error('Intervalo de anos inválido')
+    path=Path(args.saida)
+    previous=json.loads(path.read_text()) if path.exists() else []
+    rows=[r for r in previous if not args.inicio <= r['ano'] <= args.fim]
+    for year in range(args.inicio,args.fim+1):
+        collected=collect(year)
+        rows.extend(collected)
+        print(f'ANAC {year}: {len(collected)} linhas; dados até mês {max(r["mes"] for r in collected)}')
+    rows.sort(key=lambda r:(r['periodo'],r['fluxo'],r['aeroporto_es'],r['aeroporto_conexao'],r['natureza']))
+    path.parent.mkdir(parents=True,exist_ok=True)
+    # All years must succeed: replace atomically, never publish a partial failed collection.
+    temp=path.with_suffix('.tmp');temp.write_text(json.dumps(rows,ensure_ascii=False,separators=(',',':')));temp.replace(path)
