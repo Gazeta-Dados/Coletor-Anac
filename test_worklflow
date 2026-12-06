@@ -1,0 +1,24 @@
+import unittest
+from coletor_anac import aggregate
+
+HEADER = 'ANO;MÊS;AEROPORTO DE ORIGEM (SIGLA);AEROPORTO DE ORIGEM (UF);AEROPORTO DE DESTINO (SIGLA);AEROPORTO DE DESTINO (UF);GRUPO DE VOO;PASSAGEIROS PAGOS;PASSAGEIROS GRÁTIS;DECOLAGENS\n'
+
+class AnacTests(unittest.TestCase):
+    def test_all_es_airports_and_directions_not_just_vitoria(self):
+        data = HEADER + '2026;9;SBSP;SP;SBVT;ES;REGULAR;100;2;4\n2026;9;SBSP;SP;SNLN;ES;NÃO REGULAR;20;1;2\n2026;9;SBVT;ES;SBSP;SP;REGULAR;80;3;3\n2026;9;SBSP;SP;SBVT;ES;IMPRODUTIVO;900;0;10\n'
+        rows = aggregate(data.encode('cp1252'),2026)
+        self.assertEqual(sum(r['passageiros_pagos'] for r in rows if r['fluxo']=='chegada'),120)
+        self.assertEqual(sum(r['voos'] for r in rows if r['fluxo']=='chegada'),6)
+        self.assertEqual(sum(r['passageiros_pagos'] for r in rows if r['fluxo']=='saida'),80)
+        self.assertEqual({r['aeroporto_es'] for r in rows},{'SBVT','SNLN'})
+
+    def test_missing_counts_are_not_zero(self):
+        rows = aggregate((HEADER+'2026;9;SBSP;SP;SBVT;ES;REGULAR;100;2;\n').encode('cp1252'),2026)
+        self.assertIsNone(rows[0]['voos'])
+        self.assertEqual(rows[0]['passageiros_pagos'],100)
+
+    def test_invalid_header_and_negative_counts_fail(self):
+        for data in ['ANO;MÊS\n2026;9\n',HEADER+'2026;9;SBSP;SP;SBVT;ES;REGULAR;-1;2;4\n']:
+            with self.assertRaises(ValueError): aggregate(data.encode('cp1252'),2026)
+
+if __name__=='__main__': unittest.main()
