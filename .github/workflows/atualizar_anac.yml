@@ -18,8 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
         with:
           python-version: '3.11'
       - name: Coletar dados oficiais
@@ -27,8 +27,17 @@ jobs:
           INICIO: ${{ inputs.inicio }}
         run: |
           if [ -z "$INICIO" ]; then INICIO=$(python -c 'from datetime import datetime; print(datetime.now().year - 1)'); fi
-          python scripts/anac/coletor_anac.py --inicio "$INICIO"
-      - uses: actions/upload-artifact@v4
+          COLETOR=""
+          for caminho in scripts/anac/coletor_anac.py coletor_anac.py coletor_anac; do
+            if [ -f "$caminho" ]; then COLETOR="$caminho"; break; fi
+          done
+          if [ -z "$COLETOR" ]; then
+            echo '::error::Coletor ANAC ausente. Adicione scripts/anac/coletor_anac.py ou o arquivo coletor_anac na raiz.'
+            exit 1
+          fi
+          echo "Coletor localizado: $COLETOR"
+          python "$COLETOR" --inicio "$INICIO"
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: anac-es
           path: dados/anac_es_tabular.json
